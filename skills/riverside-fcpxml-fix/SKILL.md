@@ -22,6 +22,11 @@ LUT pngs. It imports cleanly, but has these problems:
 | Voices fade out mid-sentence | A speaker fades out over 1–9 s while still talking (listener complaint on EAS-214 ~38:00) | Riverside mutes with `0 dB` → `−96 dB` volume keyframes 2 frames apart, but often omits the hold keyframe before the ramp; FCP interpolates across the whole gap. Riverside's own render holds full level until the −96 key (verified on the Graham Lee episode, 63 ramps) | Script inserts the hold keyframe 2 frames before the far keyframe (`--keep-volume-ramps` to skip). 185 enhanced-track fades on the Graham Lee episode, 99 over speech |
 | Quiet export | Export ~−19 LUFS, ~5 dB under YouTube | FCP plays the mono enhanced wavs at −6 dB per channel | `--loudness -14` (see below) |
 | VFR 4K speaker | Black or wrong-layout frame at the first frame of that speaker's cuts | Riverside labels the VFR file e.g. `FFVideoFormat2160p26` (EAS-214: Leo's 4K webcam, avg 26.22 fps); sync-clip `start` ≠ inner `offset` | Same alignment fix. Verify by diffing a FCP render against Riverside's mp4 frame by frame (64×36 gray, mean abs diff > 25) |
+| Voice doubles / drops for a few ms at the VFR speaker's cuts | 66 ms echo or a click at cuts (EAS-217: 102 overlaps + 103 gaps; EAS-218: 90 + 95) | The alignment fix moved that speaker's **nested audio** along with the sync-clip | Keep only the video aligned; put nested audio back at Riverside's original positions (script, from EAS-217/218) |
+| Raw + enhanced both playing | XML has `-audio.wav` and `-enhanced.wav` at −6 dB each with identical keyframes | Riverside's "lighter Magic Audio" = a 50/50 blend (EAS-217 re-export) | Master a per-speaker blend (compressor first: raw tracks clip at 0 dBFS), repoint enhanced to it at 0 dB, disable raw |
+| Digital-silence holes | Room tone drops to absolute silence between phrases and while the other person talks (~13 % of EAS-217) | −96 dB mutes on the non-speaker + Magic Audio gating to zero | Riverside side: ask its AI editor for lighter Magic Audio (it then blends) and to tighten both-muted pauses; FCPXML can't add room tone that isn't there |
+| Two-shot tile shrunk / shifted with black | One speaker's tile in a grid sits off-centre with black around it (EAS-217 opening) | Riverside's asymmetric crop (e.g. L 22.98 / R 73.99, scale 1.1, position 44.444); FCP doesn't re-centre a crop | Fix that clip's `position` by hand (EAS-217: `72.5 5.0`). Symmetric grids (L = R = 44.44, position ±44.44) are fine. Look at every two-shot in the render |
+| Local video picture off by seconds | Leo's mouth 2 s behind his voice (EAS-218) or 3 frames ahead (EAS-217) | Opal files with an edit list / non-zero video start: FCP's media-time mapping doesn't follow the script's stream-start rule; seek-based (`-ss`) decoding of the Opal file also misreads it | Always measure the render: picture vs Riverside's `<id>-video.mp4` in 6 solo shots, then move every Opal `start` by the difference and re-render (see Local recording below) |
 
 ## Run the script
 
@@ -38,7 +43,11 @@ frame), then validates against Final Cut Pro's own DTD
 Options: `--lower-third SPEC` (repeatable; see table), `--green NAME` (asset-name substring; repeatable) to override green-screen
 auto-detection (samples a frame at 25% and checks the frame border is mostly green),
 `--background NAME`, `--no-green`, `--keep-formats`, `--no-align`, `--no-validate`,
-`--local-video "ID=PATH@OFFSET"` and `--loudness LUFS` (below; `--loudness` needs numpy).
+`--local-video "ID=PATH@OFFSET"` and `--loudness LUFS` (below; `--loudness` needs numpy),
+`--master-dir DIR` (where master wavs go), `--no-fix-holes` / `--no-fix-flash` (by default 1-frame
+coverage holes and 1-frame muted flashes of the other speaker are closed by extending the
+preceding clip's video; audio untouched). The script warns when a `--local-video` file has an
+edit list or non-zero video start: verify that offset on the render.
 Needs `ffmpeg`/`ffprobe` (Homebrew) for resolution and green detection.
 
 **Name tags (Leo's standard, added in FCP, not Riverside: Riverside's titles are unreliable
@@ -60,7 +69,11 @@ script writes `<id>-enhanced-master.wav` (stereo, 24-bit) for each speaker and r
 assets. All speakers share one gain and one limiter envelope computed on their sum *as it
 plays on the timeline*: each speaker's offset to the others comes from the overlapping cuts
 (EAS-215: Leo +41.7 ms vs Georg, 100 % constant after alignment), so cross-talk can't pass the
-−1.5 dBFS ceiling, with any mute/ramp combination. Don't add a Limiter via XML: FCP's audio
+−1.5 dBFS ceiling, with any mute/ramp combination. **That constant-offset assumption failed on
+EAS-218** (+1.0 dBTP: the offset changes per cut); the limiter now runs on the ±80 ms dilated sum
+of each speaker's peaks with a −2.0 dBFS sample ceiling (EAS-217/218 renders: −1.6 dBTP).
+When Riverside blends raw + enhanced (both at −6 dB), the master is a per-speaker blend
+(`<id>-blend-master.wav`) with a gentle compressor before the shared gain/limiter. Don't add a Limiter via XML: FCP's audio
 effect IDs (`AudioUnit: 0x…`) aren't confirmed as FCPXML uids, and there is no mix bus.
 
 **Local recording (`--local-video "ID=PATH@OFFSET"`).** Shows a participant's local file
@@ -85,6 +98,14 @@ FCP showed the picture a further 0.34 s ahead; fixed by passing OFFSET 0.34 s lo
 instead of −243.50). After a swap, always check the export: motion-correlate the speaker's
 solo shots against the local file in 3–4 long clips (expect +0.00 s vs the intended OFFSET),
 and correct OFFSET by what you measure. Check the local file's frame rate first.
+**EAS-217/218 update — measure against Riverside's video, not the Opal file, and only trust a
+full sequential decode.** Seek-based (`-ss` before `-i`) decoding of the Opal .mov misplaced it by
+0.26 s on EAS-217. And files with an empty edit list (EAS-218: video starts 1.0265 s, audio
+2.1279 s) broke the stream-start rule completely: the render's picture was 2.05 s late; every Opal
+`start` +2.133 s fixed it. The reliable check is on the FCP render: in 6 solo shots, map render
+audio → the speaker's source wav (cross-correlation) and render picture → Riverside's
+`<id>-video.mp4` (mean-normalised MAD shift search, 64×36 gray). Picture should lead audio by the
+intended lip-sync correction (0–3 frames). Correct the Opal `start`s by the difference and re-render.
 On EAS-215 the Opal C1 was itself ~15 fps (VFR, 50–75 ms frame gaps), so the swap only
 improved quality (10-bit 4:2:2 HEVC vs 8-bit H.264), not choppiness.
 
