@@ -8,7 +8,9 @@ npx skills add brightdigit/skills
 
 | Skill | Use it for |
 | --- | --- |
+| [agent-memory](skills/agent-memory/SKILL.md) | Versioned, in-repo agent memory (`.claude/agent-notes.md` and `.claude/memory/`) |
 | [mac-app-screenshots](skills/mac-app-screenshots/SKILL.md) | Automated website and App Store screenshots for macOS apps with [GrabKit](https://github.com/brightdigit/GrabKit) |
+| [swift-testing](skills/swift-testing/SKILL.md) | Organizing and migrating tests with Swift Testing |
 
 ## License
 
