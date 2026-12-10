@@ -19,7 +19,7 @@ The rule and its reasons are in the standard: [Keep project memory in the reposi
    - each project fact worth remembering (decisions, constraints, gotchas, context the code and git history don't show) gets its own markdown file in `.claude/memory/` and one index line here;
    - a memory that turns out wrong is updated or deleted, not left stale;
    - this directory replaces the agent's built-in memory for this project.
-4. **Instruction file.** In the file the agent reads at startup (`CLAUDE.md`, `AGENTS.md`, `.cursorrules` or the equivalent; create `CLAUDE.md` if there is none), add a `## Memory & Corrections Convention` section that names both files as the source of truth and lists the five duties in the standard.
+4. **Instruction file.** In the file the agent reads at startup (`CLAUDE.md`, `AGENTS.md`, `.cursorrules` or the equivalent; if there is none, create the one you load at startup, such as `CLAUDE.md` for Claude Code or `AGENTS.md` for Codex), add a `## Memory & Corrections Convention` section that names both files as the source of truth and lists the five duties in the standard.
 5. **Built-in memory.** Save exactly one memory in your own built-in memory store: a pointer saying this project's memories live in the repository at `.claude/memory/` and `.claude/agent-notes.md`, and that future sessions read and write them there. Save nothing else about the project there, now or later.
 6. **Move existing memory.** If your built-in memory already holds facts about this project, move each one into `.claude/memory/` and remove it from the built-in store, then tell the person what moved.
 
