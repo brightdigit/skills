@@ -15,6 +15,7 @@ npx skills add brightdigit/skills
 | [swift-testing](skills/swift-testing/SKILL.md) | Organizing and migrating tests with Swift Testing |
 | [redupdit](skills/redupdit/SKILL.md) | Triage saved Reddit posts into idempotent GitHub issues across your configured repos |
 | [redupdit-setup](skills/redupdit-setup/SKILL.md) | Interactive setup for `redupdit` (owners, include/exclude repos, routing hints, 90-day window, Reddit source, optional Gist sync) |
+| [riverside-fcpxml-fix](skills/riverside-fcpxml-fix/SKILL.md) | Fix Riverside.fm "Export timeline" FCPXML files for Final Cut Pro (green-screen compounds, blank frames, 4K formats, loudness, local video, name tags) |
 
 ## License
 
