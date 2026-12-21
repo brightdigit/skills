@@ -18,7 +18,7 @@ python3 <scripts-dir>/redupdit_store.py show-config
 python3 <scripts-dir>/discover_repos.py --list-owners
 ```
 
-If `_config_exists` is `true`, summarize the current settings briefly and ask whether the user wants a full reconfiguration or only to tweak specific settings (e.g., excluding a repo, adding a hint, changing the date window, or switching Reddit source).
+If `_config_exists` is `false`, first check whether this GitHub account already has a private `redupdit` Gist on another machine (`python3 <scripts-dir>/redupdit_store.py sync-gist pull`). If found, offer to reuse or update it. If `_config_exists` is `true`, summarize the current settings briefly and ask whether the user wants a full reconfiguration or only to tweak specific settings (e.g., excluding a repo, adding a hint, changing the date window, or switching Reddit source).
 
 ### 2. Choose GitHub owners and activity window
 

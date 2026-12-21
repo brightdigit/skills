@@ -25,12 +25,14 @@ Resolve script paths below relative to this skill's directory (`<skill-dir>`).
 python3 <skill-dir>/scripts/redupdit_store.py show-config
 ```
 
-- If `_config_exists` is `false` or `owners` is empty, stop and run the [redupdit-setup](../redupdit-setup/SKILL.md) workflow first.
-- If `state_gist_id` is configured, pull remote state first so skips and settings from other machines are merged:
+- If `_config_exists` is `false`, first try pulling an existing private Gist from this GitHub account (auto-discovers any Gist containing `redupdit-config.json` / `redupdit-state.json` via `gh`, so a second machine needs zero manual Gist IDs):
 
 ```sh
 python3 <skill-dir>/scripts/redupdit_store.py sync-gist pull
 ```
+
+- If config still does not exist or `owners` is empty, stop and run the [redupdit-setup](../redupdit-setup/SKILL.md) workflow first.
+- If `state_gist_id` is configured and you did not just pull above, pull remote state so skips and settings from other machines are merged.
 
 ### 2. Load active repo catalog
 

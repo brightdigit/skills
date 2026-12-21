@@ -206,15 +206,52 @@ def find_github_markers(owners: list[str], repo: str = "") -> dict[str, dict[str
     return found
 
 
+GIST_CONFIG_FILENAME = "redupdit-config.json"
+GIST_STATE_FILENAME = "redupdit-state.json"
+
+
+def find_state_gist() -> str:
+    """Auto-discover an existing redupdit private Gist for the authenticated gh user."""
+    for page in range(1, 6):
+        proc = subprocess.run(
+            ["gh", "api", f"gists?per_page=100&page={page}"],
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0 or not proc.stdout.strip():
+            break
+        try:
+            gists = json.loads(proc.stdout)
+        except json.JSONDecodeError:
+            break
+        if not gists:
+            break
+        for g in gists:
+            files = g.get("files") or {}
+            if GIST_CONFIG_FILENAME in files or GIST_STATE_FILENAME in files:
+                gid = (g.get("id") or "").strip()
+                if gid:
+                    return gid
+        if len(gists) < 100:
+            break
+    return ""
+
+
 def sync_gist_push(cfg: dict[str, Any] | None = None, create_if_missing: bool = False) -> dict[str, Any]:
     cfg = cfg if cfg is not None else load_config()
     state = load_state()
     gist_id = (cfg.get("state_gist_id") or "").strip()
+    if not gist_id:
+        discovered = find_state_gist()
+        if discovered:
+            gist_id = discovered
+            cfg["state_gist_id"] = gist_id
+            save_config(cfg)
 
     sanitized_cfg = strip_secrets(cfg)
     with tempfile.TemporaryDirectory() as tmp:
-        cfg_file = Path(tmp) / "redupdit-config.json"
-        state_file = Path(tmp) / "redupdit-state.json"
+        cfg_file = Path(tmp) / GIST_CONFIG_FILENAME
+        state_file = Path(tmp) / GIST_STATE_FILENAME
         cfg_file.write_text(json.dumps(sanitized_cfg, indent=2) + "\n", encoding="utf-8")
         state_file.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
 
@@ -245,8 +282,8 @@ def sync_gist_push(cfg: dict[str, Any] | None = None, create_if_missing: bool = 
         # Update both files via GitHub Gist PATCH API in one request
         payload = {
             "files": {
-                "redupdit-config.json": {"content": cfg_file.read_text(encoding="utf-8")},
-                "redupdit-state.json": {"content": state_file.read_text(encoding="utf-8")},
+                GIST_CONFIG_FILENAME: {"content": cfg_file.read_text(encoding="utf-8")},
+                GIST_STATE_FILENAME: {"content": state_file.read_text(encoding="utf-8")},
             }
         }
         proc = subprocess.run(
@@ -263,8 +300,12 @@ def sync_gist_push(cfg: dict[str, Any] | None = None, create_if_missing: bool = 
 def sync_gist_pull(gist_id: str = "") -> dict[str, Any]:
     local_cfg = load_config()
     gid = (gist_id or local_cfg.get("state_gist_id") or "").strip()
+    discovered = False
     if not gid:
-        return {"synced": False, "reason": "no state_gist_id configured"}
+        gid = find_state_gist()
+        discovered = bool(gid)
+    if not gid:
+        return {"synced": False, "reason": "no state_gist_id configured and no redupdit Gist found"}
 
     proc = subprocess.run(["gh", "api", f"gists/{gid}"], capture_output=True, text=True)
     if proc.returncode != 0:
@@ -273,8 +314,8 @@ def sync_gist_pull(gist_id: str = "") -> dict[str, Any]:
     files = data.get("files") or {}
 
     updated_parts: list[str] = []
-    if "redupdit-config.json" in files and files["redupdit-config.json"].get("content"):
-        remote_cfg = json.loads(files["redupdit-config.json"]["content"])
+    if GIST_CONFIG_FILENAME in files and files[GIST_CONFIG_FILENAME].get("content"):
+        remote_cfg = json.loads(files[GIST_CONFIG_FILENAME]["content"])
         if isinstance(remote_cfg, dict):
             # Preserve local secrets
             preserved = {k: local_cfg.get(k, "") for k in SECRET_CONFIG_KEYS}
@@ -285,8 +326,8 @@ def sync_gist_pull(gist_id: str = "") -> dict[str, Any]:
             save_config(merged)
             updated_parts.append("config")
 
-    if "redupdit-state.json" in files and files["redupdit-state.json"].get("content"):
-        remote_state = json.loads(files["redupdit-state.json"]["content"])
+    if GIST_STATE_FILENAME in files and files[GIST_STATE_FILENAME].get("content"):
+        remote_state = json.loads(files[GIST_STATE_FILENAME]["content"])
         local_state = load_state()
         if isinstance(remote_state, dict):
             merged_triaged = dict(remote_state.get("triaged") or {})
@@ -295,7 +336,7 @@ def sync_gist_pull(gist_id: str = "") -> dict[str, Any]:
             save_state(local_state)
             updated_parts.append("state")
 
-    return {"synced": True, "gist_id": gid, "updated": updated_parts}
+    return {"synced": True, "gist_id": gid, "discovered": discovered, "updated": updated_parts}
 
 
 def _dedupe_ci(values: list[str]) -> list[str]:
