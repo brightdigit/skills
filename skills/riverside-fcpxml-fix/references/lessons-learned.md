@@ -255,3 +255,68 @@ These notes replace the episode `CLAUDE.md` that lived in `/Volumes/Media/Export
 - FCP warned "Encountered an unexpected value (format=…)" on the project sequence: the script
   named the 4K format `FFVideoFormat2160p24`; FCP's name is `FFVideoFormat3840x2160p24`. Fixed.
 - Leo extended Graham's opening name tag by hand (0:36.2–1:02.4).
+
+## EAS-217 (Leo Dion with Daniel Steinberg) and EAS-218 (with Rob Whitaker), fixed 2026-11-06
+
+- IDs: 217 Leo = `6ae21921372a937348a84c1d` (4K VFR ~22 fps), Daniel = `6ae2191d2b5c70d2fbf06238`
+  (1080p24); 218 Leo = `6ae8cc287ee5ed40a7ba9782` (4K VFR ~24.4 fps), Rob = `6ae8cc26fdf19a997fcf46e7`
+  (1080p24). No green screen in either (Leo's 218 room has a green wall: pass `--no-green`).
+  Enhanced wavs included both times.
+- **Re-exports reuse the media.** Each Riverside re-export (217 ×2, 218 ×3) shipped byte-identical
+  media (checked against the zip's CRC32s). Extract only `exportedTimeline.fcpxml` into a new
+  `timeline-vN/` folder and hard-link the media (same volume): saves 7–11 GB per export.
+- **Edit QA → Riverside or FCPXML.** For every issue, check the FCPXML cut list at the same time:
+  if it's in the edit decisions it's a Riverside fix (re-export); if only in Riverside's mp4 it's
+  render-only (ignore, we export from FCP). Riverside's AI "not meant for public viewing" /
+  "internal discussion" markers on 218 were benign host transitions; read the transcript there.
+- **Riverside's AI editor applies one-word spelling fixes and audio/pause edits from a prompt**
+  (218: all 26 audio fixes applied; 217: none of 14 cut fixes, but it changed Magic Audio and
+  added grid layouts). It ignored the prompt's chapter list on 217 and kept its own markers.
+- **Silence holes.** Riverside mutes each speaker to −96 dB while the other talks and the enhanced
+  track gates to digital zero between phrases: 217's first edit was ~13 % digital silence
+  (2,400 holes, 63 ≥ 1 s). The "lighter Magic Audio" prompt made Riverside **blend** raw +
+  enhanced (both at −6 dB, identical mute keyframes) on 217: short gating holes gone
+  (1,950 → 328), long both-muted holes stay. 218's re-export didn't blend.
+- **Blend mastering:** raw and enhanced are sample-aligned (lag 0, r 0.75–0.98), so no comb filtering;
+  but the raw tracks clip at 0 dBFS, so the blend needs a gentle compressor before the limiter
+  (crest 9 → 12.4 dB). Per speaker 0.5 raw + 0.5 enhanced, compressor −26 dB/3:1/5/120 ms,
+  shared gain (+12 dB on 217), shared limiter; enhanced repointed to `-blend-master.wav` at 0 dB,
+  raw disabled. 217 render: −14.0 LUFS / −1.6 dBTP.
+- **Bug: alignment moved nested audio.** Setting `sync-clip@start` = inner offset also shifted the
+  VFR speaker's nested audio by up to a frame: 217 had 102 overlaps (up to 66 ms, voice doubled)
+  and 103 gaps; 218 had 90 / 95. Restore the nested audio to Riverside's original positions and keep
+  only the video aligned.
+- **Bug: constant-offset limiter clipped.** 218's script master hit +1.0 dBTP (cross-talk at 59:20,
+  22:54, 67:44) because speaker offsets change per cut. Limiter on the ±80 ms dilated sum of each
+  speaker's peaks with a −2.0 dBFS ceiling: −1.6 dBTP.
+- **Opal offset — verify on the render, against Riverside's video.**
+  - 217 (video start 0, audio 0.2268 s): seek-based match said −22.20; the render showed Leo's
+    picture 0.12 s early; full sequential decode gave −22.46. Final OFFSET −22.32 (fix + ~3 frames
+    for Riverside's own lag). Seek-based decoding of the Opal file is not trustworthy.
+  - 218 (empty edit list: video starts 1.0265 s, audio 2.1279 s): the script subtracted the 1.1014 s
+    stream-start gap, but FCP placed the media the other way; the render's picture was **2.05 s
+    late**. Moving every Opal `start` +2.133 s fixed it (render: picture +0.07…+0.10 s vs audio,
+    target +0.083).
+  - How to check: in 6 Leo solo shots, map render audio → source by cross-correlation, and render
+    picture vs **Riverside's `<id>-video.mp4`** (not the Opal file) by mean-normalised MAD shift
+    search at 64×36 gray. Fix the Opal starts by the difference; re-render.
+- **FCP doesn't re-centre asymmetric crops.** 217's opening two-shot: Riverside gave Daniel's 5 clips
+  crop L 22.98 / R 73.99 / T 9.09, scale 1.1, position 44.444 → in FCP his tile rendered shrunk,
+  shifted left, black above and right. Fix: position `72.5 5.0` (crop and scale unchanged). 218's
+  two-shots use the standard symmetric crop (L = R = 44.44, position ±44.44) and were fine.
+  Check every two-shot frame in the render.
+- **Edit leftovers to catch:** 217's first Riverside edit had a 2-frame flash of Leo from another
+  moment at 0:00 and 3 stray frames at the end (Riverside removed both on re-export, with 1.6 s
+  of head); 218 v3 had a 1-frame coverage hole at 06:14.08 (would render black) and a 1-frame
+  flash of Rob at 55:41.08 left by an aside cut (muted audio: dropped it, extended Leo's video).
+- **Grid layouts:** 217's first edit had no two-shot at all (auto name tags: "no shot for everyone",
+  Daniel's tag 2 s). After the layout prompt, 15 both-speaker ranges, some 1.6 s late (head trim) and
+  four < 1 s solo flashes before them. Name tags follow the rules again once two-shots exist.
+- Subtitles: Riverside's `.srt` re-downloaded after the AI pass matched the new edit; apply the
+  multi-word fixes (Block 2 of eas-riverside-prompt) to a `-corrected.srt` copy. 218 fixes:
+  Danny Devesa Derksen-Staats ("Dirks and Statz"/"Ducks and Starts"), AccessibilitySnapshot by
+  Cash App ("Casha"), Reveal by Mantel, Point-Free, AppDevCon, 360iDev, Bluesky, XCUITest, Bas
+  ("Buzz"); Abra (abra.ai) and Evinced are correct.
+- Guest stills: Rob's best moments cluster in the wrap-up (1:14–1:19); 8 PNGs in `EAS-218/Faces/`.
+- Final renders: `/Volumes/Media/Exports/EAS-217.mov` (50:45.167) and `EAS-218.mov` (69:37.708),
+  ProRes 4K 24 fps, −14.0 / −14.1 LUFS, −1.6 dBTP, 0 blank frames.
