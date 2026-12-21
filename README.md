@@ -14,6 +14,7 @@ npx skills add brightdigit/skills
 | [where-i-left-off](skills/where-i-left-off/SKILL.md) | A `WHERE-I-LEFT-OFF.md` checklist of every open Claude Code session, checked against GitHub |
 | [swift-testing](skills/swift-testing/SKILL.md) | Organizing and migrating tests with Swift Testing |
 | [riverside-4k-bulk-export](skills/riverside-4k-bulk-export/SKILL.md) | Bulk-trigger and download 4K clip exports from a Riverside.fm "Made For You" tab via Chrome |
+| [riverside-editor-prompt](skills/riverside-editor-prompt/SKILL.md) | Generate a Riverside Editor AI prompt for smart speaker-layout cuts and styled lower thirds from a transcript |
 | [caption-correction](skills/caption-correction/SKILL.md) | Correct terminology and proper nouns in `.itt`/`.vtt`/`.srt` video captions against a ground-truth audio transcript |
 | [chapter-timecodes](skills/chapter-timecodes/SKILL.md) | Verify real podcast/video chapter start timecodes against `.srt`/`.txt` topic pivots |
 
