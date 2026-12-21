@@ -70,4 +70,4 @@ Then set `--reddit-source oauth`.
 
 Reddit's saved endpoint returns items in **newest-saved-first** order, but exposes only each post's `created_utc` (not when you saved it). If you saved a 2018 post yesterday, a strict `created_utc >= now - 90d` filter would drop it.
 
-`fetch_reddit.py` therefore walks newest-saved-first and stops only after seeing `--stale-streak 5` consecutive posts older than `--days` (default 90). This keeps recently-saved older posts while cutting off legacy backlogs cleanly.
+`fetch_reddit.py` therefore scans the whole list newest-saved-first and drops only runs of `--stale-streak` (default 5) or more consecutive posts older than `--days` (default 90). This keeps recently-saved older posts while cutting off legacy backlogs cleanly.

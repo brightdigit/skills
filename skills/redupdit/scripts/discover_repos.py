@@ -124,13 +124,15 @@ def fetch_owner_repos(
     cutoff_iso: str | None,
     always_keep_set: set[str],
     stop_when_found: set[str] | None = None,
-    max_pages: int = 6,
 ) -> list[dict[str, Any]]:
+    """List an owner's repos, newest push first, paging until the cutoff and all explicit targets are reached."""
     repos: list[dict[str, Any]] = []
     remaining_targets = set(stop_when_found) if stop_when_found else set()
+    owner_prefix = f"{login.lower()}/"
+    remaining_keep = {x for x in always_keep_set if x.startswith(owner_prefix) or "/" not in x}
     cursor: str | None = None
 
-    for _ in range(max_pages):
+    while True:
         cmd = [
             "gh",
             "api",
@@ -166,7 +168,7 @@ def fetch_owner_repos(
 
             if cutoff_iso and pushed and pushed < cutoff_iso and not is_included:
                 # Results are sorted by PUSHED_AT DESC; if no explicit includes remain, we can stop
-                if not always_keep_set:
+                if not remaining_keep:
                     reached_cutoff = True
                     break
                 continue
@@ -195,6 +197,7 @@ def fetch_owner_repos(
                     "url": node.get("url", ""),
                 }
             )
+            remaining_keep -= {full_name.lower(), name.lower()}
             if remaining_targets:
                 remaining_targets.discard(full_name.lower())
                 remaining_targets.discard(name.lower())
@@ -338,6 +341,17 @@ def main() -> int:
 
     days = args.days if args.days is not None else int(cfg.get("repo_activity_days", 90))
     cache_file = catalog_cache_path()
+    # Everything that shapes the catalog; a cache built from different inputs is not reused
+    inputs = {
+        "owners": owners,
+        "days": days,
+        "only_repos": list(cfg.get("only_repos") or []),
+        "include_repos": list(cfg.get("include_repos") or []),
+        "exclude_repos": list(cfg.get("exclude_repos") or []),
+        "repo_hints": dict(cfg.get("repo_hints") or {}),
+        "include_forks": args.include_forks,
+        "include_archived": args.include_archived,
+    }
 
     use_cache = (
         not args.refresh
@@ -352,11 +366,7 @@ def main() -> int:
         if age_sec < args.cache_ttl_hours * 3600:
             try:
                 cached = json.loads(cache_file.read_text(encoding="utf-8"))
-                if (
-                    cached.get("owners") == owners
-                    and cached.get("days") == days
-                    and cached.get("only_repos", []) == list(cfg.get("only_repos") or [])
-                ):
+                if cached.get("inputs") == inputs:
                     catalog = cached
             except json.JSONDecodeError:
                 catalog = None
@@ -365,14 +375,15 @@ def main() -> int:
         catalog = build_catalog(
             owners=owners,
             days=days if days > 0 else None,
-            only_repos=list(cfg.get("only_repos") or []),
-            include_repos=list(cfg.get("include_repos") or []),
-            exclude_repos=list(cfg.get("exclude_repos") or []),
-            repo_hints=dict(cfg.get("repo_hints") or {}),
+            only_repos=inputs["only_repos"],
+            include_repos=inputs["include_repos"],
+            exclude_repos=inputs["exclude_repos"],
+            repo_hints=inputs["repo_hints"],
             include_forks=args.include_forks,
             include_archived=args.include_archived,
             apply_filters=not args.show_excluded,
         )
+        catalog["inputs"] = inputs
         if not args.show_excluded and not args.owners and args.days is None:
             cache_file.parent.mkdir(parents=True, exist_ok=True)
             cache_file.write_text(json.dumps(catalog, indent=2) + "\n", encoding="utf-8")

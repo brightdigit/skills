@@ -79,13 +79,15 @@ python3 <scripts-dir>/discover_repos.py --refresh --format compact | head -n 20
 python3 <scripts-dir>/fetch_reddit.py --limit 5 --no-github-check --format compact
 ```
 
+If the source is `file`, ask for the export path and add `--file <path>` to the `fetch_reddit.py` command.
+
 ### 5. Optional defaults: labels, unsaving, ignored subreddits, and cross-machine sync
 
 Ask briefly about four optional defaults (keep recommended defaults fast to accept):
 1. **Ignore subreddits:** Show any obviously personal subreddits seen in the smoke test and offer to add them (`--add-ignore-sub`).
 2. **Default issue label:** None by default, or e.g. `from-reddit` (only applied on repos where that label already exists).
 3. **Unsave on Reddit after filing:** Default `false` (safer; relies on local state + GitHub markers).
-4. **Cross-machine sync (private GitHub Gist):** Explain in plain English that every created issue already contains a hidden HTML comment (`<!-- redupdit:t3_... -->`) checked before filing so duplicates are never created even from another machine, while enabling a private Gist also syncs your `config.json` (excluding secret feed URLs) and skipped-post history across machines:
+4. **Cross-machine sync (private GitHub Gist):** Explain in plain English that every created issue already contains a hidden HTML comment (`<!-- redupdit:t3_... -->`) checked before filing so later runs, even from another machine, don't file it again, while enabling a private Gist also syncs your `config.json` (excluding secret feed URLs) and skipped-post history across machines:
 
    ```sh
    python3 <scripts-dir>/redupdit_store.py sync-gist push --create

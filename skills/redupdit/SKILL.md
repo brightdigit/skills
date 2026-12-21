@@ -49,9 +49,11 @@ python3 <skill-dir>/scripts/discover_repos.py --format compact
 python3 <skill-dir>/scripts/fetch_reddit.py --format compact
 ```
 
+- If `reddit_source` is `file`, ask the user for the export path and add `--file <path>` (the path is not stored in config).
 - Uses the configured source (`feed`, `chrome`, `file`, or `oauth`; see [reddit-sources.md](./references/reddit-sources.md) if the source fails or needs setup).
-- Applies a **90-day sliding window** (`reddit_window_days`) that keeps older posts saved recently while stopping after 5 consecutive old posts. Override with `--days N` or `--days 0` (all) or `--limit N` when requested.
-- Automatically checks local `state.json` **and** GitHub `<!-- redupdit:... -->` markers across configured owners, filters `ignore_subreddits`, and collapses crosspost duplicates.
+- Applies a **90-day sliding window** (`reddit_window_days`) that scans every fetched item, keeps short runs of older posts (likely saved recently), and drops runs of 5 or more consecutive old posts. Override with `--days N` or `--days 0` (all) or `--limit N` when requested.
+- Automatically checks local `state.json` **and** GitHub `<!-- redupdit:... -->` markers on your own issues across configured owners, filters `ignore_subreddits`, and collapses crosspost duplicates.
+- Relay any `WARNING:` lines to the user, and note the `Reddit account:` line; unsaving needs it.
 
 If 0 items are ready to triage, report the summary counts (already triaged, ignored subreddits, outside window) and stop.
 
@@ -92,7 +94,14 @@ For each **approved** item:
    EOF
    ```
 
-   Pass `--duplicate-ids t3_...` if crosspost duplicates were merged into that item. Pass `--dry-run` first if the user asks for a preview.
+   Pass `--duplicate-ids t3_...` with the IDs from the item's `[duplicate-ids: ...]` note if crossposts were merged into it. Pass `--dry-run` first if the user asks for a preview.
+
+   If the result is not `created`:
+   - `already_exists_local` / `already_exists_github`: report the existing issue link.
+   - `lookup_failed`: nothing was filed because GitHub could not be checked for duplicates. Retry later; do not file by hand.
+   - `repo_not_eligible`: `only_repos` / `exclude_repos` rule the repo out. Pass `--allow-excluded` only if the user explicitly confirms that repo.
+
+   File items one at a time, and don't run redupdit on two machines at once: the duplicate check and the create are separate steps, so overlapping runs can file the same item twice.
 
 3. For every **skipped** item the user confirmed, record it so future runs won't re-surface it:
 
@@ -110,10 +119,12 @@ For each **approved** item:
 5. If `unsave_after_issue` is `true` (or the user asks to unsave created items):
 
    ```sh
-   python3 <skill-dir>/scripts/fetch_reddit.py --unsave t3_abc123
+   python3 <skill-dir>/scripts/fetch_reddit.py --unsave t3_abc123 --account <reddit-username>
    ```
 
-6. If `state_gist_id` is configured, push updated state/config (secrets are automatically stripped):
+   Use the `Reddit account` reported in step 3. If none was reported (`file` source), ask the user which account the export came from. The command refuses to act if Chrome is logged into a different account, and exits non-zero if any item fails. Filed items don't reappear in later runs, so list any `failed` IDs in the final report with the command to retry them.
+
+6. If `state_gist_id` is configured, push updated state/config (secrets are automatically stripped). Changes from other machines are merged in first; if `config_conflicts` is not empty, tell the user which settings kept this machine's value:
 
    ```sh
    python3 <skill-dir>/scripts/redupdit_store.py sync-gist push
@@ -124,4 +135,5 @@ For each **approved** item:
 Report a compact summary:
 - Created issues (clickable links grouped by repo)
 - Counts of skipped items, newly ignored subreddits, and any duplicates caught
+- Any saves that could not be unsaved, with the retry command
 - Remind the user they can rerun [redupdit-setup](../redupdit-setup/SKILL.md) anytime to exclude winding-down repos, add routing hints, or adjust the date window.

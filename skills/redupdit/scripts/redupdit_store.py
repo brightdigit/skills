@@ -65,12 +65,42 @@ def state_path() -> Path:
     return config_dir() / "state.json"
 
 
+def sync_base_path() -> Path:
+    """Last config synced with the Gist; the common ancestor for three-way merges."""
+    return config_dir() / "sync-base.json"
+
+
 def catalog_cache_path() -> Path:
     return cache_dir() / "repo-catalog.json"
 
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def write_json_atomic(path: Path, data: Any) -> None:
+    """Write JSON via a 0600 temp file and atomic replace.
+
+    Readers never see partial JSON, and secrets are never briefly world-readable.
+    """
+    path = path.resolve()  # keep symlinked config files symlinked
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")  # created 0600
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, sort_keys=False)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
+
+
+def normalize_subreddit(name: str) -> str:
+    """Strip whitespace and an exact r/ or /r/ prefix ("r/rust" -> "rust")."""
+    return re.sub(r"^/?r/", "", name.strip(), flags=re.IGNORECASE).strip("/ ")
 
 
 def load_config() -> dict[str, Any]:
@@ -86,16 +116,9 @@ def load_config() -> dict[str, Any]:
 
 def save_config(cfg: dict[str, Any]) -> Path:
     path = config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
     merged = dict(DEFAULT_CONFIG)
     merged.update(cfg)
-    with path.open("w", encoding="utf-8") as f:
-        json.dump(merged, f, indent=2, sort_keys=False)
-        f.write("\n")
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+    write_json_atomic(path, merged)
     return path
 
 
@@ -115,12 +138,9 @@ def load_state() -> dict[str, Any]:
 
 def save_state(state: dict[str, Any]) -> Path:
     path = state_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
     state["version"] = 1
     state["updated_at"] = utc_now_iso()
-    with path.open("w", encoding="utf-8") as f:
-        json.dump(state, f, indent=2, sort_keys=False)
-        f.write("\n")
+    write_json_atomic(path, state)
     return path
 
 
@@ -158,52 +178,74 @@ def strip_secrets(cfg: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in cfg.items() if k not in SECRET_CONFIG_KEYS}
 
 
-def find_github_markers(owners: list[str], repo: str = "") -> dict[str, dict[str, Any]]:
+class MarkerLookupError(RuntimeError):
+    """The GitHub marker search failed, so absence of a marker is unknown."""
+
+
+SEARCH_LIMIT = 1000  # GitHub search never returns more than 1000 results
+
+
+def find_github_markers(
+    owners: list[str], repo: str = "", reddit_id: str = ""
+) -> tuple[dict[str, dict[str, Any]], bool]:
     """Search GitHub issues for <!-- redupdit:t3_... --> markers.
 
-    Returns mapping of reddit fullname -> {repo, number, url, state, title}.
+    Scope is `repo` if given, else `owners`, else everything (requires `reddit_id`).
+    Pass `reddit_id` to check for one specific item. Only issues authored by the
+    authenticated gh user count, so other people cannot suppress items by posting markers.
+
+    Returns (mapping of reddit fullname -> {repo, number, url, state, title}, truncated).
+    Raises MarkerLookupError if the search fails.
     """
     found: dict[str, dict[str, Any]] = {}
-    targets = [repo] if repo else owners
-    if not targets:
-        return found
+    if not (repo or owners or reddit_id):
+        return found, False
 
-    for target in targets:
-        cmd = [
-            "gh",
-            "search",
-            "issues",
-            "redupdit:t3_",
-            "--limit",
-            "200",
-            "--json",
-            "number,url,state,title,body,repository",
-        ]
-        if repo:
-            cmd.extend(["--repo", target])
-        else:
-            cmd.extend(["--owner", target])
-        proc = subprocess.run(cmd, capture_output=True, text=True)
-        if proc.returncode != 0 or not proc.stdout.strip():
-            continue
-        try:
-            issues = json.loads(proc.stdout)
-        except json.JSONDecodeError:
-            continue
-        for iss in issues:
-            body = iss.get("body") or ""
-            repo_obj = iss.get("repository") or {}
-            repo_name = repo_obj.get("nameWithOwner") or repo or ""
-            for m in MARKER_RE.finditer(body):
-                rid = m.group(1)
-                found[rid] = {
-                    "repo": repo_name,
-                    "number": iss.get("number"),
-                    "url": iss.get("url", ""),
-                    "state": iss.get("state", ""),
-                    "title": iss.get("title", ""),
-                }
-    return found
+    # "redupdit:t3_..." would be parsed as an unknown search qualifier and match nothing.
+    # Pass "redupdit t3_..." as ONE argument so gh quotes it as a phrase; as separate words
+    # GitHub finds nothing. MARKER_RE then confirms exact markers.
+    cmd = [
+        "gh",
+        "search",
+        "issues",
+        f"redupdit {reddit_id}" if reddit_id else "redupdit",
+        "--match",
+        "body",
+        "--author",
+        "@me",
+        "--limit",
+        str(SEARCH_LIMIT),
+        "--json",
+        "number,url,state,title,body,repository",
+    ]
+    if repo:
+        cmd.extend(["--repo", repo])
+    else:
+        for owner in owners:
+            cmd.extend(["--owner", owner])
+
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise MarkerLookupError(f"gh search issues failed: {proc.stderr.strip()}")
+    try:
+        issues = json.loads(proc.stdout)
+    except json.JSONDecodeError as e:
+        raise MarkerLookupError(f"gh search issues returned invalid JSON: {e}") from e
+
+    for iss in issues:
+        repo_obj = iss.get("repository") or {}
+        for m in MARKER_RE.finditer(iss.get("body") or ""):
+            rid = m.group(1).lower()
+            if reddit_id and rid != reddit_id.lower():
+                continue
+            found[rid] = {
+                "repo": repo_obj.get("nameWithOwner") or repo or "",
+                "number": iss.get("number"),
+                "url": iss.get("url", ""),
+                "state": iss.get("state", ""),
+                "title": iss.get("title", ""),
+            }
+    return found, len(issues) >= SEARCH_LIMIT
 
 
 GIST_CONFIG_FILENAME = "redupdit-config.json"
@@ -211,132 +253,203 @@ GIST_STATE_FILENAME = "redupdit-state.json"
 
 
 def find_state_gist() -> str:
-    """Auto-discover an existing redupdit private Gist for the authenticated gh user."""
-    for page in range(1, 6):
+    """Auto-discover an existing redupdit private Gist for the authenticated gh user.
+
+    Returns "" only after every page was checked; raises RuntimeError if the search fails.
+    """
+    page = 1
+    while True:
         proc = subprocess.run(
             ["gh", "api", f"gists?per_page=100&page={page}"],
             capture_output=True,
             text=True,
         )
-        if proc.returncode != 0 or not proc.stdout.strip():
-            break
-        try:
-            gists = json.loads(proc.stdout)
-        except json.JSONDecodeError:
-            break
-        if not gists:
-            break
+        if proc.returncode != 0:
+            raise RuntimeError(f"Gist discovery failed on page {page}: {proc.stderr.strip()}")
+        gists = json.loads(proc.stdout)
         for g in gists:
             files = g.get("files") or {}
-            if GIST_CONFIG_FILENAME in files or GIST_STATE_FILENAME in files:
+            if g.get("public") is False and (GIST_CONFIG_FILENAME in files or GIST_STATE_FILENAME in files):
                 gid = (g.get("id") or "").strip()
                 if gid:
                     return gid
         if len(gists) < 100:
-            break
-    return ""
+            return ""
+        page += 1
+
+
+def fetch_private_gist(gist_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Return (config, state) from a Gist, refusing any Gist that is not private."""
+    proc = subprocess.run(["gh", "api", f"gists/{gist_id}"], capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError(f"gh api gists/{gist_id} failed: {proc.stderr.strip()}")
+    data = json.loads(proc.stdout)
+    if data.get("public") is not False:
+        raise RuntimeError(
+            f"Gist {gist_id} is public; refusing to sync triage history with it. "
+            "Clear it with `set-config --state-gist-id ''`, then run `sync-gist push --create`."
+        )
+
+    parts: list[dict[str, Any]] = []
+    for name in (GIST_CONFIG_FILENAME, GIST_STATE_FILENAME):
+        file = (data.get("files") or {}).get(name) or {}
+        if file.get("truncated"):
+            raise RuntimeError(f"{name} in Gist {gist_id} is too large for the GitHub API to return whole.")
+        content = json.loads(file["content"]) if file.get("content") else {}
+        parts.append(content if isinstance(content, dict) else {})
+    return parts[0], parts[1]
+
+
+def merge_triaged(local: dict[str, Any], remote: dict[str, Any]) -> dict[str, Any]:
+    """Union of both histories. A filed issue beats a skip; otherwise the newest record wins."""
+
+    def rank(entry: dict[str, Any]) -> tuple[bool, str]:
+        return entry.get("status") == "created", entry.get("triaged_at") or ""
+
+    merged = dict(remote)
+    for rid, entry in local.items():
+        if rid not in merged or rank(entry) >= rank(merged[rid]):
+            merged[rid] = entry
+    return merged
+
+
+def merge_config(
+    base: dict[str, Any], local: dict[str, Any], remote: dict[str, Any]
+) -> tuple[dict[str, Any], list[str]]:
+    """Three-way merge. Returns (merged, keys changed differently on both sides; local wins)."""
+    missing = object()
+    merged: dict[str, Any] = {}
+    conflicts: list[str] = []
+    for key in dict.fromkeys([*local, *remote]):
+        b, mine, theirs = (d.get(key, missing) for d in (base, local, remote))
+        if mine == theirs or theirs == b:
+            value = mine
+        elif mine == b:
+            value = theirs
+        elif isinstance(mine, list) and isinstance(theirs, list):
+            old = b if isinstance(b, list) else []
+            value = [x for x in mine if x in theirs or x not in old]
+            value += [x for x in theirs if x not in mine and x not in old]
+        elif isinstance(mine, dict) and isinstance(theirs, dict):
+            value, nested = merge_config(b if isinstance(b, dict) else {}, mine, theirs)
+            conflicts.extend(f"{key}.{n}" for n in nested)
+        else:
+            value = mine
+            conflicts.append(key)
+        if value is not missing:
+            merged[key] = value
+    return merged, conflicts
+
+
+def _merge_with_remote(
+    gist_id: str, local_cfg: dict[str, Any], prefer_remote_without_base: bool
+) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+    """Merge Gist contents into local config/state on disk. Returns (config, state, conflicts)."""
+    remote_cfg, remote_state = fetch_private_gist(gist_id)
+    mine = strip_secrets(local_cfg)
+    conflicts: list[str] = []
+    if not remote_cfg:
+        merged_cfg = mine
+    else:
+        remote_cfg = {**DEFAULT_CONFIG, **remote_cfg}
+        remote_cfg = strip_secrets(remote_cfg)
+        base_file = sync_base_path()
+        if base_file.exists():
+            base = json.loads(base_file.read_text(encoding="utf-8"))
+        else:
+            # First sync on this machine: no common ancestor, so one side wins outright
+            base = mine if prefer_remote_without_base else remote_cfg
+        merged_cfg, conflicts = merge_config(base, mine, remote_cfg)
+        write_json_atomic(base_file, remote_cfg)
+
+    merged_cfg["state_gist_id"] = gist_id
+    for key in SECRET_CONFIG_KEYS:
+        merged_cfg[key] = local_cfg.get(key, "")
+    save_config(merged_cfg)
+
+    state = load_state()
+    state["triaged"] = merge_triaged(state.get("triaged") or {}, remote_state.get("triaged") or {})
+    save_state(state)
+    return merged_cfg, state, conflicts
 
 
 def sync_gist_push(cfg: dict[str, Any] | None = None, create_if_missing: bool = False) -> dict[str, Any]:
+    """Merge remote changes into local files, then upload the result.
+
+    The Gist API has no conditional update, so two machines pushing within the same
+    second or so can still race. The next push from the overwritten machine restores its records.
+    """
     cfg = cfg if cfg is not None else load_config()
-    state = load_state()
-    gist_id = (cfg.get("state_gist_id") or "").strip()
+    gist_id = (cfg.get("state_gist_id") or "").strip() or find_state_gist()
+    conflicts: list[str] = []
+    if gist_id:
+        cfg, state, conflicts = _merge_with_remote(gist_id, cfg, prefer_remote_without_base=False)
+    elif create_if_missing:
+        state = load_state()
+    else:
+        return {"synced": False, "reason": "no state_gist_id configured"}
+
+    contents = {
+        GIST_CONFIG_FILENAME: json.dumps(strip_secrets(cfg), indent=2) + "\n",
+        GIST_STATE_FILENAME: json.dumps(state, indent=2) + "\n",
+    }
+
     if not gist_id:
-        discovered = find_state_gist()
-        if discovered:
-            gist_id = discovered
-            cfg["state_gist_id"] = gist_id
-            save_config(cfg)
-
-    sanitized_cfg = strip_secrets(cfg)
-    with tempfile.TemporaryDirectory() as tmp:
-        cfg_file = Path(tmp) / GIST_CONFIG_FILENAME
-        state_file = Path(tmp) / GIST_STATE_FILENAME
-        cfg_file.write_text(json.dumps(sanitized_cfg, indent=2) + "\n", encoding="utf-8")
-        state_file.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
-
-        if not gist_id:
-            if not create_if_missing:
-                return {"synced": False, "reason": "no state_gist_id configured"}
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = []
+            for name, content in contents.items():
+                file = Path(tmp) / name
+                file.write_text(content, encoding="utf-8")
+                paths.append(str(file))
             proc = subprocess.run(
                 [
                     "gh",
                     "gist",
                     "create",
-                    str(cfg_file),
-                    str(state_file),
+                    *paths,
                     "--desc",
                     "redupdit config and triage state (secrets excluded)",
                 ],
                 capture_output=True,
                 text=True,
             )
-            if proc.returncode != 0:
-                raise RuntimeError(f"gh gist create failed: {proc.stderr.strip()}")
-            url = proc.stdout.strip().splitlines()[-1]
-            gist_id = url.rstrip("/").split("/")[-1]
-            cfg["state_gist_id"] = gist_id
-            save_config(cfg)
-            return {"synced": True, "action": "created", "gist_id": gist_id, "url": url}
-
-        # Update both files via GitHub Gist PATCH API in one request
-        payload = {
-            "files": {
-                GIST_CONFIG_FILENAME: {"content": cfg_file.read_text(encoding="utf-8")},
-                GIST_STATE_FILENAME: {"content": state_file.read_text(encoding="utf-8")},
-            }
-        }
-        proc = subprocess.run(
-            ["gh", "api", "--method", "PATCH", f"gists/{gist_id}", "--input", "-"],
-            input=json.dumps(payload),
-            capture_output=True,
-            text=True,
-        )
         if proc.returncode != 0:
-            raise RuntimeError(f"gh api PATCH gists/{gist_id} failed: {proc.stderr.strip()}")
-        return {"synced": True, "action": "updated", "gist_id": gist_id}
+            raise RuntimeError(f"gh gist create failed: {proc.stderr.strip()}")
+        url = proc.stdout.strip().splitlines()[-1]
+        gist_id = url.rstrip("/").split("/")[-1]
+        cfg["state_gist_id"] = gist_id
+        save_config(cfg)
+        write_json_atomic(sync_base_path(), strip_secrets(cfg))
+        return {"synced": True, "action": "created", "gist_id": gist_id, "url": url}
+
+    # Update both files via GitHub Gist PATCH API in one request
+    proc = subprocess.run(
+        ["gh", "api", "--method", "PATCH", f"gists/{gist_id}", "--input", "-"],
+        input=json.dumps({"files": {name: {"content": c} for name, c in contents.items()}}),
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"gh api PATCH gists/{gist_id} failed: {proc.stderr.strip()}")
+    write_json_atomic(sync_base_path(), strip_secrets(cfg))
+    return {"synced": True, "action": "updated", "gist_id": gist_id, "config_conflicts": conflicts}
 
 
 def sync_gist_pull(gist_id: str = "") -> dict[str, Any]:
     local_cfg = load_config()
-    gid = (gist_id or local_cfg.get("state_gist_id") or "").strip()
+    configured = (local_cfg.get("state_gist_id") or "").strip()
+    gid = gist_id.strip() or configured
     discovered = False
     if not gid:
         gid = find_state_gist()
         discovered = bool(gid)
     if not gid:
-        return {"synced": False, "reason": "no state_gist_id configured and no redupdit Gist found"}
+        return {"synced": False, "reason": "no state_gist_id configured and no private redupdit Gist found"}
+    if gid != configured:
+        sync_base_path().unlink(missing_ok=True)  # the base belongs to a different Gist
 
-    proc = subprocess.run(["gh", "api", f"gists/{gid}"], capture_output=True, text=True)
-    if proc.returncode != 0:
-        raise RuntimeError(f"gh api gists/{gid} failed: {proc.stderr.strip()}")
-    data = json.loads(proc.stdout)
-    files = data.get("files") or {}
-
-    updated_parts: list[str] = []
-    if GIST_CONFIG_FILENAME in files and files[GIST_CONFIG_FILENAME].get("content"):
-        remote_cfg = json.loads(files[GIST_CONFIG_FILENAME]["content"])
-        if isinstance(remote_cfg, dict):
-            # Preserve local secrets
-            preserved = {k: local_cfg.get(k, "") for k in SECRET_CONFIG_KEYS}
-            merged = dict(DEFAULT_CONFIG)
-            merged.update(remote_cfg)
-            merged.update(preserved)
-            merged["state_gist_id"] = gid
-            save_config(merged)
-            updated_parts.append("config")
-
-    if GIST_STATE_FILENAME in files and files[GIST_STATE_FILENAME].get("content"):
-        remote_state = json.loads(files[GIST_STATE_FILENAME]["content"])
-        local_state = load_state()
-        if isinstance(remote_state, dict):
-            merged_triaged = dict(remote_state.get("triaged") or {})
-            merged_triaged.update(local_state.get("triaged") or {})
-            local_state["triaged"] = merged_triaged
-            save_state(local_state)
-            updated_parts.append("state")
-
-    return {"synced": True, "gist_id": gid, "discovered": discovered, "updated": updated_parts}
+    _, _, conflicts = _merge_with_remote(gid, local_cfg, prefer_remote_without_base=True)
+    return {"synced": True, "gist_id": gid, "discovered": discovered, "config_conflicts": conflicts}
 
 
 def _dedupe_ci(values: list[str]) -> list[str]:
@@ -493,12 +606,12 @@ def main() -> int:
             cfg["exclude_repos"] = [x for x in (cfg.get("exclude_repos") or []) if x.lower() not in rem]
 
         if args.add_ignore_sub:
-            clean_subs = [s.lstrip("r/").strip() for s in args.add_ignore_sub]
+            clean_subs = [normalize_subreddit(s) for s in args.add_ignore_sub]
             cfg["ignore_subreddits"] = _dedupe_ci(list(cfg.get("ignore_subreddits") or []) + clean_subs)
         if args.remove_ignore_sub:
-            rem = {x.lstrip("r/").lower() for x in args.remove_ignore_sub}
+            rem = {normalize_subreddit(x).lower() for x in args.remove_ignore_sub}
             cfg["ignore_subreddits"] = [
-                x for x in (cfg.get("ignore_subreddits") or []) if x.lstrip("r/").lower() not in rem
+                x for x in (cfg.get("ignore_subreddits") or []) if normalize_subreddit(x).lower() not in rem
             ]
 
         hints = dict(cfg.get("repo_hints") or {})
@@ -531,7 +644,11 @@ def main() -> int:
     if args.cmd == "github-markers":
         cfg = load_config()
         owners = args.owners if args.owners is not None else list(cfg.get("owners") or [])
-        found = find_github_markers(owners, repo=args.repo)
+        try:
+            found, truncated = find_github_markers(owners, repo=args.repo)
+        except MarkerLookupError as e:
+            print(json.dumps({"status": "lookup_failed", "error": str(e)}, indent=2))
+            return 1
         if args.backfill and found:
             st = load_state()
             for rid, info in found.items():
@@ -545,7 +662,7 @@ def main() -> int:
                         "source": "github_marker_backfill",
                     }
             save_state(st)
-        print(json.dumps({"count": len(found), "markers": found}, indent=2))
+        print(json.dumps({"count": len(found), "truncated": truncated, "markers": found}, indent=2))
         return 0
 
     if args.cmd == "sync-gist":
