@@ -44,9 +44,11 @@ python3 <scripts-dir>/discover_repos.py \
 ```
 
 Present the discovered repos concisely (grouped by category if there are many) and ask the user:
-1. **Repos to exclude** (multi-select or list): call out likely candidates such as winding-down projects, archived-in-spirit repos, client docs, private outreach/data repos, or meta repos (e.g., `.github`, `homebrew-tap`).
-2. **Older repos to force-include** (optional): ask if any repo pushed *earlier* than the window should always be included in `include_repos`.
-3. **Routing hints** (optional): highlight active repos with blank/vague READMEs or broad scope (e.g., content ops, app-idea research, standards) and offer to save 1-line `repo_hints` describing *what kinds of Reddit saves* belong there.
+1. **Allowlist vs. denylist mode:**
+   - **Allowlist (`only_repos`) — recommended when targeting a small subset of many repos:** pick the exact repos where Reddit items are allowed to go (e.g., specific product/app repos, content ops, research, standards).
+   - **Denylist (`exclude_repos`) — recommended when most active repos are fair game:** keep all active repos in the window and exclude winding-down projects, archived-in-spirit repos, client docs, private data repos, or meta repos (e.g., `.github`, `homebrew-tap`).
+2. **Older repos to include** (optional): ask if any repo pushed *earlier* than the window should be included (added to `only_repos` in allowlist mode, or `include_repos` in denylist mode).
+3. **Routing hints** (optional): highlight target repos with blank/vague READMEs or broad scope (e.g., content ops, app-idea research, private apps) and offer to save 1-line `repo_hints` describing *what kinds of Reddit saves* belong there.
 
 ### 4. Configure Reddit source and verify it works
 
@@ -63,8 +65,9 @@ python3 <scripts-dir>/redupdit_store.py set-config \
   --owners <owner1> ... \
   --repo-activity-days <days> \
   --reddit-window-days <days> \
-  --set-exclude <repo1> <repo2> ... \
-  --set-include <repoA> ... \
+  --set-only <repo1> <repo2> ... \
+  --set-exclude <excluded1> ... \
+  --set-include <extra1> ... \
   --set-hint <owner/repo> "<routing hint>" \
   --reddit-source <source>
 ```
@@ -82,7 +85,7 @@ Ask briefly about four optional defaults (keep recommended defaults fast to acce
 1. **Ignore subreddits:** Show any obviously personal subreddits seen in the smoke test and offer to add them (`--add-ignore-sub`).
 2. **Default issue label:** None by default, or e.g. `from-reddit` (only applied on repos where that label already exists).
 3. **Unsave on Reddit after filing:** Default `false` (safer; relies on local state + GitHub markers).
-4. **Cross-machine sync (private GitHub Gist):** Explain that GitHub `<!-- redupdit:... -->` markers already prevent duplicate issues across machines, while enabling a private Gist also syncs `config.json` (excluding secret feed URLs) and skipped-post history across machines:
+4. **Cross-machine sync (private GitHub Gist):** Explain in plain English that every created issue already contains a hidden HTML comment (`<!-- redupdit:t3_... -->`) checked before filing so duplicates are never created even from another machine, while enabling a private Gist also syncs your `config.json` (excluding secret feed URLs) and skipped-post history across machines:
 
    ```sh
    python3 <scripts-dir>/redupdit_store.py sync-gist push --create

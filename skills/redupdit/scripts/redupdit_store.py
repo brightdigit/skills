@@ -23,6 +23,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "owners": [],
     "repo_activity_days": 90,
     "reddit_window_days": 90,
+    "only_repos": [],
     "include_repos": [],
     "exclude_repos": [],
     "repo_hints": {},
@@ -328,6 +329,9 @@ def main() -> int:
     p_set.add_argument("--default-label")
     p_set.add_argument("--unsave-after-issue", choices=["true", "false"])
     p_set.add_argument("--state-gist-id")
+    p_set.add_argument("--add-only", nargs="*", default=[])
+    p_set.add_argument("--remove-only", nargs="*", default=[])
+    p_set.add_argument("--set-only", nargs="*", help="Replace only_repos allowlist (empty disables allowlist mode)")
     p_set.add_argument("--add-include", nargs="*", default=[])
     p_set.add_argument("--remove-include", nargs="*", default=[])
     p_set.add_argument("--add-exclude", nargs="*", default=[])
@@ -421,6 +425,14 @@ def main() -> int:
             cfg["unsave_after_issue"] = args.unsave_after_issue == "true"
         if args.state_gist_id is not None:
             cfg["state_gist_id"] = args.state_gist_id.strip()
+
+        if args.set_only is not None:
+            cfg["only_repos"] = _dedupe_ci(args.set_only)
+        if args.add_only:
+            cfg["only_repos"] = _dedupe_ci(list(cfg.get("only_repos") or []) + args.add_only)
+        if args.remove_only:
+            rem = {x.lower() for x in args.remove_only}
+            cfg["only_repos"] = [x for x in (cfg.get("only_repos") or []) if x.lower() not in rem]
 
         if args.set_include is not None:
             cfg["include_repos"] = _dedupe_ci(args.set_include)

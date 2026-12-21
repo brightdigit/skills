@@ -122,10 +122,12 @@ def clean_readme(text: str | None, max_chars: int = 360) -> str:
 def fetch_owner_repos(
     login: str,
     cutoff_iso: str | None,
-    include_set: set[str],
+    always_keep_set: set[str],
+    stop_when_found: set[str] | None = None,
     max_pages: int = 6,
 ) -> list[dict[str, Any]]:
     repos: list[dict[str, Any]] = []
+    remaining_targets = set(stop_when_found) if stop_when_found else set()
     cursor: str | None = None
 
     for _ in range(max_pages):
@@ -160,11 +162,11 @@ def fetch_owner_repos(
             full_name = node["nameWithOwner"]
             name = node["name"]
             pushed = node.get("pushedAt") or ""
-            is_included = full_name.lower() in include_set or name.lower() in include_set
+            is_included = full_name.lower() in always_keep_set or name.lower() in always_keep_set
 
             if cutoff_iso and pushed and pushed < cutoff_iso and not is_included:
                 # Results are sorted by PUSHED_AT DESC; if no explicit includes remain, we can stop
-                if not include_set:
+                if not always_keep_set:
                     reached_cutoff = True
                     break
                 continue
@@ -193,6 +195,12 @@ def fetch_owner_repos(
                     "url": node.get("url", ""),
                 }
             )
+            if remaining_targets:
+                remaining_targets.discard(full_name.lower())
+                remaining_targets.discard(name.lower())
+                if not remaining_targets:
+                    reached_cutoff = True
+                    break
 
         page_info = conn.get("pageInfo") or {}
         if reached_cutoff or not page_info.get("hasNextPage"):
@@ -205,31 +213,43 @@ def fetch_owner_repos(
 def build_catalog(
     owners: list[str],
     days: int | None,
+    only_repos: list[str],
     include_repos: list[str],
     exclude_repos: list[str],
     repo_hints: dict[str, str],
     include_forks: bool = False,
     include_archived: bool = False,
-    apply_excludes: bool = True,
+    apply_filters: bool = True,
 ) -> dict[str, Any]:
     cutoff_iso = None
     if days is not None and days > 0:
         cutoff_dt = datetime.now(timezone.utc) - timedelta(days=days)
         cutoff_iso = cutoff_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
+    only_set = {x.lower() for x in only_repos}
     include_set = {x.lower() for x in include_repos}
     exclude_set = {x.lower() for x in exclude_repos}
+    always_keep = only_set | include_set
     hints_ci = {k.lower(): v for k, v in repo_hints.items()}
 
     all_repos: list[dict[str, Any]] = []
     excluded_repos: list[str] = []
 
     for owner in owners:
-        fetched = fetch_owner_repos(owner, cutoff_iso, include_set)
+        owner_targets = None
+        if apply_filters and only_set:
+            owner_prefix = f"{owner.lower()}/"
+            owner_targets = {
+                x for x in only_set if x.startswith(owner_prefix) or "/" not in x
+            }
+            if not owner_targets:
+                continue
+        fetched = fetch_owner_repos(owner, cutoff_iso, always_keep, stop_when_found=owner_targets)
         for r in fetched:
             full_l = r["nameWithOwner"].lower()
             name_l = r["name"].lower()
-            explicitly_included = full_l in include_set or name_l in include_set
+            in_only = full_l in only_set or name_l in only_set
+            explicitly_included = in_only or full_l in include_set or name_l in include_set
 
             if r["isArchived"] and not include_archived and not explicitly_included:
                 continue
@@ -239,14 +259,17 @@ def build_catalog(
                 continue
 
             is_excluded = full_l in exclude_set or name_l in exclude_set
-            if apply_excludes and is_excluded:
+            if apply_filters and only_set and not in_only:
+                excluded_repos.append(r["nameWithOwner"])
+                continue
+            if apply_filters and is_excluded:
                 excluded_repos.append(r["nameWithOwner"])
                 continue
 
             hint = hints_ci.get(full_l) or hints_ci.get(name_l) or ""
             if hint:
                 r["hint"] = hint
-            r["excluded"] = is_excluded
+            r["excluded"] = is_excluded or (bool(only_set) and not in_only)
             all_repos.append(r)
 
     all_repos.sort(key=lambda x: x.get("pushedAt") or "", reverse=True)
@@ -254,6 +277,8 @@ def build_catalog(
         "generated_at": utc_now_iso(),
         "owners": owners,
         "days": days,
+        "mode": "allowlist" if only_set else "active-window",
+        "only_repos": only_repos,
         "count": len(all_repos),
         "excluded_count": len(excluded_repos),
         "excluded": excluded_repos,
@@ -262,10 +287,11 @@ def build_catalog(
 
 
 def format_compact(catalog: dict[str, Any]) -> str:
+    mode = catalog.get("mode", "active-window")
     lines = [
-        f"# Active Repositories ({catalog['count']} repos; owners: {', '.join(catalog['owners'])}; window: {catalog.get('days') or 'all'}d)",
+        f"# Active Repositories ({catalog['count']} repos; mode: {mode}; owners: {', '.join(catalog['owners'])}; window: {catalog.get('days') or 'all'}d)",
     ]
-    if catalog.get("excluded"):
+    if catalog.get("excluded") and mode != "allowlist":
         lines.append(f"Excluded ({len(catalog['excluded'])}): {', '.join(catalog['excluded'])}")
     lines.append("")
     for r in catalog["repos"]:
@@ -326,7 +352,11 @@ def main() -> int:
         if age_sec < args.cache_ttl_hours * 3600:
             try:
                 cached = json.loads(cache_file.read_text(encoding="utf-8"))
-                if cached.get("owners") == owners and cached.get("days") == days:
+                if (
+                    cached.get("owners") == owners
+                    and cached.get("days") == days
+                    and cached.get("only_repos", []) == list(cfg.get("only_repos") or [])
+                ):
                     catalog = cached
             except json.JSONDecodeError:
                 catalog = None
@@ -335,12 +365,13 @@ def main() -> int:
         catalog = build_catalog(
             owners=owners,
             days=days if days > 0 else None,
+            only_repos=list(cfg.get("only_repos") or []),
             include_repos=list(cfg.get("include_repos") or []),
             exclude_repos=list(cfg.get("exclude_repos") or []),
             repo_hints=dict(cfg.get("repo_hints") or {}),
             include_forks=args.include_forks,
             include_archived=args.include_archived,
-            apply_excludes=not args.show_excluded,
+            apply_filters=not args.show_excluded,
         )
         if not args.show_excluded and not args.owners and args.days is None:
             cache_file.parent.mkdir(parents=True, exist_ok=True)

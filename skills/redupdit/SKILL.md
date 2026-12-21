@@ -39,7 +39,7 @@ python3 <skill-dir>/scripts/discover_repos.py --format compact
 ```
 
 - Fetches active non-archived repos (default: pushed within `repo_activity_days`, 90d) plus README summaries via GraphQL and caches them for 24 hours. Pass `--refresh` if the user recently added or changed repos.
-- Respects `include_repos`, `exclude_repos`, and `repo_hints` from `~/.config/redupdit/config.json`.
+- Respects `only_repos` (allowlist mode when non-empty), `include_repos`, `exclude_repos`, and `repo_hints` from `~/.config/redupdit/config.json`.
 
 ### 3. Fetch untriaged saved Reddit items
 
