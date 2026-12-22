@@ -20,6 +20,9 @@ npx skills add brightdigit/skills
 | [podcast-episode-title](skills/podcast-episode-title/SKILL.md) | Mine short spoken quotes from a podcast transcript to choose an episode title, verify against audio, and generate the URL slug |
 | [podcast-youtube-thumbnail](skills/podcast-youtube-thumbnail/SKILL.md) | Design 1280×720 YouTube thumbnail A/B options and matching textless 2000×2000 podcast album art |
 | [youtube-shorts-publish](skills/youtube-shorts-publish/SKILL.md) | Inspect, retitle, describe, schedule, and link Related Video for draft YouTube Shorts in YouTube Studio via Chrome |
+| [eas-episode-title](skills/eas-episode-title/SKILL.md) | EmpowerApps Show episode-title rules, past-episode catalog, and `brightdigit.com` slug format |
+| [eas-youtube-thumbnail](skills/eas-youtube-thumbnail/SKILL.md) | EmpowerApps Show thumbnail & album-art house style, playlist references, and Ep. 208–219 catalogs |
+| [eas-shorts-batch-publish](skills/eas-shorts-batch-publish/SKILL.md) | EmpowerApps Show YouTube Shorts policy (0–3 cap), guest channel tagging, and description template |
 
 ## License
 
