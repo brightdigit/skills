@@ -17,6 +17,7 @@ npx skills add brightdigit/skills
 | [riverside-editor-prompt](skills/riverside-editor-prompt/SKILL.md) | Generate a Riverside Editor AI prompt for smart speaker-layout cuts and styled lower thirds from a transcript |
 | [caption-correction](skills/caption-correction/SKILL.md) | Correct terminology and proper nouns in `.itt`/`.vtt`/`.srt` video captions against a ground-truth audio transcript |
 | [chapter-timecodes](skills/chapter-timecodes/SKILL.md) | Verify real podcast/video chapter start timecodes against `.srt`/`.txt` topic pivots |
+| [podcast-episode-title](skills/podcast-episode-title/SKILL.md) | Mine short spoken quotes from a podcast transcript to choose an episode title, verify against audio, and generate the URL slug |
 
 ## License
 
