@@ -18,6 +18,8 @@ npx skills add brightdigit/skills
 | [caption-correction](skills/caption-correction/SKILL.md) | Correct terminology and proper nouns in `.itt`/`.vtt`/`.srt` video captions against a ground-truth audio transcript |
 | [chapter-timecodes](skills/chapter-timecodes/SKILL.md) | Verify real podcast/video chapter start timecodes against `.srt`/`.txt` topic pivots |
 | [podcast-episode-title](skills/podcast-episode-title/SKILL.md) | Mine short spoken quotes from a podcast transcript to choose an episode title, verify against audio, and generate the URL slug |
+| [podcast-youtube-thumbnail](skills/podcast-youtube-thumbnail/SKILL.md) | Design 1280×720 YouTube thumbnail A/B options and matching textless 2000×2000 podcast album art |
+| [youtube-shorts-publish](skills/youtube-shorts-publish/SKILL.md) | Inspect, retitle, describe, schedule, and link Related Video for draft YouTube Shorts in YouTube Studio via Chrome |
 
 ## License
 
